@@ -62,6 +62,11 @@ MIN_PRICE, MAX_PRICE = 10, 500   # 股價範圍（500 元以下，5000 元至少
 UNIVERSE_SIZE = 200          # 只掃描前一天成交金額最大的 200 檔
 MAX_PICKS = 3                # 最多推薦幾檔
 
+# 進場許可：模擬成績達到以下標準，才通知你可以開始用真錢
+READY_MIN_SIGNALS = 20       # 至少累積 20 筆模擬訊號
+READY_MIN_WIN_RATE = 50.0    # 勝率至少 50%
+READY_MIN_AVG = 0.0          # 平均每筆淨報酬要大於 0%
+
 # ════════════════════════════════════════════════
 # 二、系統設定（一般不用改）
 # ════════════════════════════════════════════════
@@ -179,6 +184,7 @@ DEFAULT_STATE = {
     "last_scan_date": "",
     "last_noon_date": "",
     "last_monitor_date": "",
+    "readiness": "",           # "" = 還在觀察期；"ready" = 已通知可進場；"paused" = 成績轉差、已通知暫停
 }
 
 
@@ -538,6 +544,37 @@ def stats_text(short=False, last_n=30):
     return "📊 成績統計（已扣手續費與證交稅）\n" + line("🤖 選股訊號模擬", s1) + "\n" + line("🙋 你的真實交易", s2)
 
 
+def check_readiness(state):
+    """檢查模擬成績，達標就通知你可以進場；之後若轉差就通知你暫停"""
+    sims = [to_float(r.get("模擬淨報酬%")) for r in read_csv(SIGNALS_CSV)]
+    sims = [x for x in sims if x is not None][-30:]       # 只看最近 30 筆
+    s = _summary(sims)
+    n = s["n"] if s else 0
+    if n < READY_MIN_SIGNALS:
+        return f"🕵️ 觀察期：已累積 {n}/{READY_MIN_SIGNALS} 筆模擬訊號，達標前請先只看不買。"
+    good = s["win_rate"] >= READY_MIN_WIN_RATE and s["avg"] > READY_MIN_AVG
+    status = state.get("readiness", "")
+    if good and status != "ready":
+        state["readiness"] = "ready"
+        tg_send("🟢【進場許可】模擬成績達標了！\n"
+                f"近 {n} 筆訊號：勝率 {s['win_rate']:.0f}%，平均每筆 {s['avg']:+.2f}%（已扣費用）\n\n"
+                "👉 可以開始用「小額」真錢試試，例如先只買 1 檔、投入 2,000～3,000 元。\n"
+                "👉 之後每天中午的選股清單就可以考慮下單了。\n"
+                "⚠️ 過去成績不代表未來，若成績轉差我會再通知你暫停。")
+    elif not good and status == "ready":
+        state["readiness"] = "paused"
+        tg_send("🟡【暫停進場】最近模擬成績轉差\n"
+                f"近 {n} 筆訊號：勝率 {s['win_rate']:.0f}%，平均每筆 {s['avg']:+.2f}%\n\n"
+                "👉 建議先停止用真錢買，回到只看不買，等成績回穩我會再通知你。\n"
+                "（也可以截圖給 Claude 一起調整選股條件）")
+    elif good and status == "ready":
+        return "🟢 成績維持達標中，可依選股清單小額操作。"
+    elif not good:
+        return (f"🔴 尚未達標（勝率 {s['win_rate']:.0f}%、平均 {s['avg']:+.2f}%），"
+                "請繼續只看不買。")
+    return ""
+
+
 # ════════════════════════════════════════════════
 # 八、收盤前選股
 # ════════════════════════════════════════════════
@@ -829,6 +866,9 @@ def run_monitor(state, force=False):
         state["pending_signals"] = [s for s in state["pending_signals"] if s["date"] >= today]
         lines += ["", stats_text()]
         tg_send("\n".join(lines))
+        note = check_readiness(state)
+        if note:
+            tg_send(note)
 
     state["last_monitor_date"] = today
 
@@ -871,6 +911,9 @@ def run_noon(state, force=False):
         lines.append("目前沒有未賣出的持股 👍")
     lines += ["", "📋 12:20～12:45 會推播今日選股清單，13:30 收盤前決定要不要買。",
               "", stats_text()]
+    note = check_readiness(state)
+    if note:
+        lines += ["", note]
     tg_send("\n".join(lines))
     state["last_noon_date"] = today
 
