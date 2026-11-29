@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="mobile-web-app-capable" content="yes">
+<title>零股隔日沖看盤</title>
+<style>
+  :root{
+    --bg:#0f1115; --card:#181b22; --card2:#1f232c; --line:#2a2f3a;
+    --text:#e9ecf1; --sub:#8b93a3; --up:#ff4d4f; --down:#22c55e; --flat:#a0a7b4;
+    --accent:#f5b942; --blue:#4f8cff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+       font-size:15px;line-height:1.45;padding:0 0 40px;-webkit-tap-highlight-color:transparent}
+  header{position:sticky;top:0;z-index:5;background:rgba(15,17,21,.92);backdrop-filter:blur(8px);
+         padding:14px 16px 10px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+  header h1{font-size:18px;font-weight:700;letter-spacing:.5px}
+  header .upd{font-size:12px;color:var(--sub)}
+  .btn{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-size:13px}
+  main{padding:12px 12px 0;max-width:640px;margin:0 auto}
+  section{margin-bottom:14px}
+  .title{font-size:13px;color:var(--sub);margin:4px 4px 8px;display:flex;justify-content:space-between;align-items:baseline}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .card + .card{margin-top:10px}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+  .num{font-variant-numeric:tabular-nums}
+  .up{color:var(--up)} .down{color:var(--down)} .flat{color:var(--flat)}
+  .muted{color:var(--sub);font-size:13px}
+  .tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--card2);border:1px solid var(--line);color:var(--sub)}
+  .stock-name{font-size:17px;font-weight:700}
+  .stock-code{color:var(--sub);font-size:13px;margin-left:6px}
+  a.stock{color:inherit;text-decoration:none}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:10px;font-size:13px}
+  .grid2 span:nth-child(odd){color:var(--sub)}
+  .grid2 span:nth-child(even){text-align:right}
+  /* 停損 → 停利 進度條 */
+  .bar{position:relative;height:8px;border-radius:99px;margin:14px 0 4px;
+       background:linear-gradient(90deg,var(--down) 0%,#3a3f4b 37.5%,#3a3f4b 37.5%,var(--up) 100%)}
+  .bar .dot{position:absolute;top:50%;width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--bg);
+            transform:translate(-50%,-50%);box-shadow:0 0 0 1px #fff}
+  .bar .cost{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--sub)}
+  .barlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--sub)}
+  .ready{display:flex;gap:12px;align-items:center}
+  .ready .icon{font-size:30px}
+  .prog{height:6px;background:var(--card2);border-radius:99px;overflow:hidden;margin-top:8px}
+  .prog > div{height:100%;background:var(--accent)}
+  .tabs{display:flex;background:var(--card2);border-radius:10px;padding:3px;margin-bottom:10px}
+  .tabs button{flex:1;border:0;background:transparent;color:var(--sub);padding:7px;border-radius:8px;font-size:14px}
+  .tabs button.on{background:var(--card);color:var(--text);font-weight:600}
+  .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  .stat{background:var(--card2);border-radius:12px;padding:10px 12px}
+  .stat .k{font-size:12px;color:var(--sub)}
+  .stat .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+  svg{display:block;width:100%}
+  .list .item{display:flex;justify-content:space-between;align-items:center;padding:10px 2px;border-bottom:1px solid var(--line)}
+  .list .item:last-child{border-bottom:0}
+  .empty{color:var(--sub);text-align:center;padding:18px 8px;font-size:14px}
+  .reason{font-size:12px;color:var(--sub);margin-top:6px}
+  .err{background:#3a1d1d;border:1px solid #6b2b2b;color:#ffb4b4;border-radius:12px;padding:12px;font-size:13px;margin-bottom:12px}
+  footer{color:var(--sub);font-size:11px;text-align:center;margin-top:16px;padding:0 20px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>📈 零股隔日沖看盤</h1>
+    <div class="upd" id="upd">載入中…</div>
+  </div>
+  <button class="btn" onclick="load()">↻ 重新整理</button>
+</header>
+
+<main>
+  <div id="err"></div>
+
+  <!-- 大盤 -->
+  <section>
+    <div class="card" id="market"><div class="empty">載入中…</div></div>
+  </section>
+
+  <!-- 進場許可 -->
+  <section>
+    <div class="title"><span>進場許可</span></div>
+    <div class="card" id="ready"></div>
+  </section>
+
+  <!-- 持股 -->
+  <section>
+    <div class="title"><span>我的持股</span><span id="hold-sum" class="num"></span></div>
+    <div id="holdings"></div>
+  </section>
+
+  <!-- 今日選股 -->
+  <section>
+    <div class="title"><span id="picks-title">今日選股</span></div>
+    <div id="picks"></div>
+  </section>
+
+  <!-- 績效 -->
+  <section>
+    <div class="title"><span>績效（已扣手續費與證交稅）</span></div>
+    <div class="card">
+      <div class="tabs">
+        <button id="tab-sim" class="on" onclick="setTab('sim')">🤖 選股模擬</button>
+        <button id="tab-real" onclick="setTab('real')">🙋 真實交易</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="muted" style="margin:14px 0 6px">累積報酬曲線（每筆 % 加總）</div>
+      <div id="chart"></div>
+    </div>
+  </section>
+
+  <!-- 最近紀錄 -->
+  <section>
+    <div class="title"><span>最近紀錄</span></div>
+    <div class="card list" id="records"></div>
+  </section>
+
+  <footer>
+    資料由 GitHub 上的機器人更新：盤中約每 10 分鐘一次，其他時間在排程執行後更新。<br>
+    點股票名稱可開 Yahoo 股市看即時走勢。本頁僅供參考，不構成投資建議。
+  </footer>
+</main>
+
+<script>
+const S = { data:null, sims:[], trades:[], tab:'sim' };
+
+// ── 小工具 ──
+const $ = id => document.getElementById(id);
+const fmt = (n, d=2) => n==null || isNaN(n) ? '-' :
+  (Math.abs(n - Math.round(n)) < 1e-9 ? Math.round(n).toLocaleString() : Number(n).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d}));
+const sign = n => (n>0?'+':'') + fmt(n);
+const cls = n => n>0 ? 'up' : (n<0 ? 'down' : 'flat');
+const yahoo = code => `https://tw.stock.yahoo.com/quote/${code}`;
+
+function parseCSV(text){
+  text = text.replace(/^﻿/, '').trim();
+  if(!text) return [];
+  const lines = text.split(/\r?\n/);
+  const head = splitLine(lines[0]);
+  return lines.slice(1).filter(l=>l.trim()).map(l=>{
+    const v = splitLine(l), o = {};
+    head.forEach((h,i)=>o[h]=v[i] ?? '');
+    return o;
+  });
+}
+function splitLine(l){
+  const out=[]; let cur='', q=false;
+  for(const ch of l){
+    if(ch==='"'){ q=!q; continue; }
+    if(ch===',' && !q){ out.push(cur); cur=''; continue; }
+    cur+=ch;
+  }
+  out.push(cur); return out;
+}
+async function get(path, type){
+  const r = await fetch(`${path}?t=${Date.now()}`, {cache:'no-store'});
+  if(!r.ok) { if(r.status===404) return null; throw new Error(`${path} ${r.status}`); }
+  return type==='json' ? r.json() : r.text();
+}
+
+function summary(pcts){
+  const n = pcts.length; if(!n) return null;
+  const w = pcts.filter(x=>x>0), l = pcts.filter(x=>x<=0);
+  const avgW = w.length ? w.reduce((a,b)=>a+b,0)/w.length : 0;
+  const avgL = l.length ? l.reduce((a,b)=>a+b,0)/l.length : 0;
+  return { n, win: w.length/n*100, avg: pcts.reduce((a,b)=>a+b,0)/n, avgW, avgL,
+           rr: avgL ? avgW/Math.abs(avgL) : null, total: pcts.reduce((a,b)=>a+b,0) };
+}
+
+// ── 載入資料 ──
+async function load(){
+  $('err').innerHTML = '';
+  try{
+    const [d, sc, tc] = await Promise.all([
+      get('data/dashboard.json','json'), get('data/signals.csv'), get('data/trades.csv')]);
+    S.data = d || {};
+    S.sims = sc ? parseCSV(sc).filter(r => r['模擬淨報酬%'] !== '') : [];
+    S.trades = tc ? parseCSV(tc) : [];
+    render();
+  }catch(e){
+    $('err').innerHTML = `<div class="err">⚠️ 讀取資料失敗：${e.message}<br>如果是第一次使用，請等機器人跑過一次排程。</div>`;
+  }
+}
+
+function render(){
+  const d = S.data, cfg = d.config || {tp:2.5, sl:1.5, ready_n:20, ready_win:50, ready_avg:0};
+  $('upd').textContent = d.updated_at ? `資料更新：${d.updated_at}` : '尚無資料';
+
+  // 大盤
+  const m = d.market;
+  $('market').innerHTML = m ? `
+    <div class="row">
+      <div><div class="muted">加權指數 ${m.time ? '· '+m.time.slice(0,5) : ''}</div>
+        <div class="big ${cls(m.pct)}">${fmt(m.price)}</div></div>
+      <div style="text-align:right" class="${cls(m.pct)}">
+        <div class="num" style="font-size:18px;font-weight:600">${sign(m.price - m.prev)}</div>
+        <div class="num">${sign(m.pct)}%</div></div>
+    </div>` : '<div class="empty">尚無大盤資料</div>';
+
+  // 進場許可
+  const simS = summary(S.sims.slice(-30).map(r=>parseFloat(r['模擬淨報酬%'])));
+  const n = simS ? simS.n : 0;
+  let icon, head, body = '';
+  if(n < cfg.ready_n){
+    icon='🕵️'; head='觀察期：先只看不買';
+    body = `已累積 ${n} / ${cfg.ready_n} 筆模擬訊號<div class="prog"><div style="width:${Math.min(100,n/cfg.ready_n*100)}%"></div></div>`;
+  }else if(simS.win >= cfg.ready_win && simS.avg > cfg.ready_avg){
+    icon='🟢'; head='已達標，可小額操作';
+    body = `近 ${n} 筆勝率 ${simS.win.toFixed(0)}%，平均每筆 <span class="${cls(simS.avg)}">${sign(simS.avg)}%</span>`;
+  }else{
+    icon = d.readiness==='paused' ? '🟡' : '🔴';
+    head = d.readiness==='paused' ? '成績轉差，暫停進場' : '尚未達標，繼續只看不買';
+    body = `近 ${n} 筆勝率 ${simS.win.toFixed(0)}%（需 ≥ ${cfg.ready_win}%），平均每筆 <span class="${cls(simS.avg)}">${sign(simS.avg)}%</span>（需 > 0）`;
+  }
+  $('ready').innerHTML = `<div class="ready"><div class="icon">${icon}</div><div style="flex:1">
+      <div style="font-weight:700">${head}</div><div class="muted">${body}</div></div></div>`;
+
+  // 持股
+  const hs = d.holdings || [];
+  if(!hs.length){
+    $('holdings').innerHTML = '<div class="card empty">目前沒有持股<br><span style="font-size:12px">買進後在 Telegram 傳「買 代號 價格 股數」</span></div>';
+    $('hold-sum').textContent = '';
+  }else{
+    const tot = hs.reduce((a,h)=>a+(h.net||0),0);
+    $('hold-sum').innerHTML = `未實現 <span class="${cls(tot)}">${sign(tot)} 元</span>`;
+    $('holdings').innerHTML = hs.map(h=>{
+      // 進度條：停損(0%) ─ 成本 ─ 停利(100%)
+      const lo = h.sl, hi = h.tp, p = h.price ?? h.cost;
+      const pos = Math.max(0, Math.min(100, (p-lo)/(hi-lo)*100));
+      const costPos = (h.cost-lo)/(hi-lo)*100;
+      return `<div class="card">
+        <div class="row">
+          <a class="stock" href="${yahoo(h.code)}" target="_blank"><span class="stock-name">${h.name}</span><span class="stock-code">${h.code}</span></a>
+          <div style="text-align:right"><div class="num ${cls(h.pct)}" style="font-size:20px;font-weight:700">${fmt(h.price)}</div>
+            <div class="num ${cls(h.pct)}" style="font-size:13px">${h.pct!=null?sign(h.pct)+'%':'-'}</div></div>
+        </div>
+        <div class="bar"><div class="cost" style="left:${costPos}%"></div><div class="dot" style="left:${pos}%"></div></div>
+        <div class="barlbl"><span>🛑 停損 ${fmt(h.sl)}</span><span>成本 ${fmt(h.cost)}</span><span>🎯 停利 ${fmt(h.tp)}</span></div>
+        <div class="grid2">
+          <span>股數</span><span class="num">${h.shares} 股</span>
+          <span>買進日</span><span>${h.buy_date}</span>
+          <span>扣費用後損益</span><span class="num ${cls(h.net)}">${h.net!=null?sign(h.net)+' 元':'-'}</span>
+          <span>淨報酬率</span><span class="num ${cls(h.net_pct)}">${h.net_pct!=null?sign(h.net_pct)+'%':'-'}</span>
+        </div></div>`;
+    }).join('');
+  }
+
+  // 今日選股
+  const pk = d.picks || {};
+  $('picks-title').textContent = pk.date ? `最新選股（${pk.date} ${pk.time||''}）${pk.test?' · 測試':''}` : '最新選股';
+  if(!pk.date){
+    $('picks').innerHTML = '<div class="card empty">還沒有選股紀錄<br><span style="font-size:12px">交易日 12:20～12:45 會自動選股</span></div>';
+  }else if(!(pk.items||[]).length){
+    $('picks').innerHTML = `<div class="card empty">🙅 ${pk.note || '今日無符合標的'}<br><span style="font-size:12px">${pk.funnel||''}</span></div>`;
+  }else{
+    $('picks').innerHTML = pk.items.map(s=>`<div class="card">
+      <div class="row">
+        <a class="stock" href="${yahoo(s.code)}" target="_blank"><span class="stock-name">${s.name}</span><span class="stock-code">${s.code}</span></a>
+        <div style="text-align:right"><div class="num up" style="font-size:20px;font-weight:700">${fmt(s.price)}</div>
+          <div class="num up" style="font-size:13px">${sign(s.pct)}%</div></div>
+      </div>
+      <div class="grid2">
+        <span>${(cfg.budget||5000).toLocaleString()} 元可買</span><span class="num">${s.shares} 股</span>
+        <span>🎯 停利 / 🛑 停損</span><span class="num">${fmt(s.tp)} / ${fmt(s.sl)}</span>
+      </div>
+      <div class="reason">量能 ${s.vol_ratio} 倍 · 站上5日線 ${fmt(s.ma5)} · 離最高 ${s.shadow_pct}%</div>
+    </div>`).join('');
+  }
+
+  renderPerf();
+
+  // 最近紀錄（模擬 + 真實混合，新的在上）
+  const recs = [
+    ...S.sims.map(r=>({d:r['訊號日期'], t:'模擬', code:r['代號'], name:r['名稱'], how:r['出場方式'], p:parseFloat(r['模擬淨報酬%'])})),
+    ...S.trades.map(r=>({d:r['賣出日'], t:'真實', code:r['代號'], name:r['名稱'], how:`${r['股數']}股 ${sign(parseFloat(r['淨損益(元)']))}元`, p:parseFloat(r['淨報酬%'])}))
+  ].sort((a,b)=> a.d < b.d ? 1 : -1).slice(0,12);
+  $('records').innerHTML = recs.length ? recs.map(r=>`<div class="item">
+      <div><div><span class="tag">${r.t}</span> <b>${r.name}</b> <span class="muted">${r.code}</span></div>
+        <div class="muted">${r.d} · ${r.how}</div></div>
+      <div class="num ${cls(r.p)}" style="font-weight:700">${sign(r.p)}%</div></div>`).join('')
+    : '<div class="empty">還沒有紀錄</div>';
+}
+
+function setTab(t){
+  S.tab = t;
+  $('tab-sim').classList.toggle('on', t==='sim');
+  $('tab-real').classList.toggle('on', t==='real');
+  renderPerf();
+}
+
+function renderPerf(){
+  const pcts = S.tab==='sim'
+    ? S.sims.map(r=>parseFloat(r['模擬淨報酬%']))
+    : S.trades.map(r=>parseFloat(r['淨報酬%']));
+  const valid = pcts.filter(x=>!isNaN(x));
+  const s = summary(valid.slice(-30));
+  if(!s){
+    $('stats').innerHTML = '<div class="empty" style="grid-column:1/-1">還沒有資料</div>';
+    $('chart').innerHTML = '';
+    return;
+  }
+  let money = '';
+  if(S.tab==='real'){
+    const tot = S.trades.reduce((a,r)=>a+(parseFloat(r['淨損益(元)'])||0),0);
+    money = `<div class="stat" style="grid-column:1/-1"><div class="k">累積淨損益（全部）</div><div class="v ${cls(tot)}">${sign(tot)} 元</div></div>`;
+  }
+  $('stats').innerHTML = `
+    <div class="stat"><div class="k">勝率（近 ${s.n} 筆）</div><div class="v ${s.win>=50?'up':'down'}">${s.win.toFixed(0)}%</div></div>
+    <div class="stat"><div class="k">平均每筆</div><div class="v ${cls(s.avg)}">${sign(s.avg)}%</div></div>
+    <div class="stat"><div class="k">平均賺 / 平均賠</div><div class="v" style="font-size:16px"><span class="up">${sign(s.avgW)}%</span> / <span class="down">${s.avgL?sign(s.avgL)+'%':'-'}</span></div></div>
+    <div class="stat"><div class="k">賺賠比</div><div class="v">${s.rr?s.rr.toFixed(2):'-'}</div></div>
+    ${money}`;
+  drawChart(valid);
+}
+
+function drawChart(pcts){
+  if(pcts.length < 2){ $('chart').innerHTML = '<div class="empty">至少 2 筆紀錄才會畫曲線</div>'; return; }
+  const W=600, H=180, P=26;
+  let c=0; const pts=[0, ...pcts.map(p=>c+=p)];
+  const min=Math.min(0,...pts), max=Math.max(0,...pts), rng=(max-min)||1;
+  const x=i=>P+(W-2*P)*i/(pts.length-1), y=v=>H-P-(H-2*P)*(v-min)/rng;
+  const line=pts.map((v,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const last=pts[pts.length-1], col= last>=0 ? 'var(--up)' : 'var(--down)';
+  $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+    <line x1="${P}" x2="${W-P}" y1="${y(0)}" y2="${y(0)}" stroke="#3a3f4b" stroke-dasharray="4 4"/>
+    <text x="${P}" y="${y(0)-6}" fill="#8b93a3" font-size="13">0%</text>
+    <path d="${line} L${x(pts.length-1)},${y(0)} L${x(0)},${y(0)} Z" fill="${col}" opacity=".12"/>
+    <path d="${line}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${x(pts.length-1)}" cy="${y(last)}" r="5" fill="${col}"/>
+    <text x="${W-P}" y="${Math.max(16,y(last)-10)}" text-anchor="end" fill="${col}" font-size="15" font-weight="700">${sign(last)}%</text>
+    <text x="${P}" y="${H-6}" fill="#8b93a3" font-size="12">第 1 筆</text>
+    <text x="${W-P}" y="${H-6}" text-anchor="end" fill="#8b93a3" font-size="12">第 ${pcts.length} 筆</text>
+  </svg>`;
+}
+
+load();
+setInterval(load, 60000);   // 每分鐘自動重新讀取
+</script>
+</body>
+</html>

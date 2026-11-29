@@ -28,6 +28,7 @@ import csv
 import json
 import math
 import re
+import subprocess
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -75,6 +76,7 @@ DATA_DIR = "data"
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
 SIGNALS_CSV = os.path.join(DATA_DIR, "signals.csv")   # 每個選股訊號的「模擬」隔日成績
 TRADES_CSV = os.path.join(DATA_DIR, "trades.csv")     # 你「真實」買賣的成績
+DASHBOARD_JSON = os.path.join(DATA_DIR, "dashboard.json")  # 給看盤畫面讀的最新狀況
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
@@ -389,6 +391,81 @@ def market_is_open_today(idx_q):
 
 
 # ════════════════════════════════════════════════
+# 六之二、看盤畫面資料（index.html 會讀這個檔）
+# ════════════════════════════════════════════════
+def write_dashboard(state, quotes=None):
+    """把最新報價、持股、今日選股存成 dashboard.json"""
+    old = {}
+    if os.path.exists(DASHBOARD_JSON):
+        try:
+            with open(DASHBOARD_JSON, encoding="utf-8") as f:
+                old = json.load(f)
+        except Exception:
+            old = {}
+    old_prices = {h["code"]: h for h in old.get("holdings", [])}
+    if quotes is None:
+        codes = list(state["holdings"]) + ["t00"]
+        try:
+            quotes = get_quotes(codes)
+        except Exception as e:
+            print("看盤資料報價失敗：", e)
+            quotes = {}
+
+    holdings = []
+    for code, h in state["holdings"].items():
+        q = quotes.get(code) or {}
+        price = q.get("price") or old_prices.get(code, {}).get("price")
+        item = dict(h, code=code, price=price,
+                    tp=round(h["cost"] * (1 + TAKE_PROFIT_PCT / 100), 2),
+                    sl=round(h["cost"] * (1 - STOP_LOSS_PCT / 100), 2))
+        if price:
+            money, pct = net_pnl(h["cost"], price, h["shares"])
+            item.update(net=round(money), net_pct=round(pct, 2),
+                        pct=round((price - h["cost"]) / h["cost"] * 100, 2))
+        holdings.append(item)
+
+    idx = quotes.get("t00")
+    market = old.get("market")
+    if idx and idx.get("price") and idx.get("prev"):
+        market = {"price": idx["price"], "prev": idx["prev"],
+                  "pct": round((idx["price"] - idx["prev"]) / idx["prev"] * 100, 2),
+                  "time": idx.get("time", "")}
+
+    data = {
+        "updated_at": tw_now().strftime("%Y-%m-%d %H:%M"),
+        "market": market,
+        "holdings": holdings,
+        "picks": state.get("last_picks", {}),
+        "config": {"budget": BUDGET, "tp": TAKE_PROFIT_PCT, "sl": STOP_LOSS_PCT,
+                   "ready_n": READY_MIN_SIGNALS, "ready_win": READY_MIN_WIN_RATE,
+                   "ready_avg": READY_MIN_AVG},
+        "readiness": state.get("readiness", ""),
+    }
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(DASHBOARD_JSON, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+
+
+def git_push(message="盤中更新看盤資料"):
+    """盤中把最新資料推回 GitHub，讓看盤畫面更新（只在 GitHub Actions 上執行）"""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    cmds = [["git", "config", "user.name", "github-actions[bot]"],
+            ["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"],
+            ["git", "add", DATA_DIR],
+            ["git", "commit", "-m", message],
+            ["git", "pull", "--rebase"],
+            ["git", "push"]]
+    for c in cmds:
+        r = subprocess.run(c, capture_output=True, text=True)
+        if r.returncode != 0 and c[1] == "commit":
+            return          # 沒有變更就不用推
+        if r.returncode != 0:
+            print("git 失敗：", " ".join(c), r.stderr[-300:])
+            return
+
+
+# ════════════════════════════════════════════════
 # 七、處理你在 Telegram 輸入的指令
 # ════════════════════════════════════════════════
 HELP_TEXT = (
@@ -628,6 +705,8 @@ def run_scan(state, force=False):
                 f"大盤偏弱（下跌超過 {abs(MARKET_MIN_PCT)}% 或跌破 5 日均線）。\n\n"
                 f"🙅 今日無符合高勝率標的，建議空手觀望。")
         state["last_scan_date"] = today
+        state["last_picks"] = {"date": today, "time": now.strftime("%H:%M"), "items": [],
+                               "note": "大盤偏弱，今日空手觀望"}
         return
 
     # ② 建立掃描名單：前一天成交金額最大、流動性足夠的普通股
@@ -699,6 +778,8 @@ def run_scan(state, force=False):
         tg_send(f"🔍 今日選股（{now:%H:%M}）\n{test_note}{market_line} ✅\n\n"
                 f"🙅 今日無符合高勝率標的，建議空手觀望（寧缺勿濫）。\n\n{funnel}")
         state["last_scan_date"] = today
+        state["last_picks"] = {"date": today, "time": now.strftime("%H:%M"), "items": [],
+                               "note": "今日無符合高勝率標的，空手觀望", "funnel": funnel}
         return
 
     nums = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"]
@@ -728,6 +809,15 @@ def run_scan(state, force=False):
     ]
     tg_send("\n".join(lines))
 
+    state["last_picks"] = {
+        "date": today, "time": now.strftime("%H:%M"), "note": "", "funnel": funnel,
+        "test": bool(test_note),
+        "items": [{"code": s["code"], "name": s["name"], "price": round(s["price"], 2),
+                   "pct": round(s["pct"], 2), "vol_ratio": round(s["vol_ratio"], 1),
+                   "ma5": round(s["ma5"], 2), "shadow_pct": round(s["shadow_pct"], 2),
+                   "shares": shares_for_budget(s["price"]),
+                   "tp": round(s["price"] * (1 + TAKE_PROFIT_PCT / 100), 2),
+                   "sl": round(s["price"] * (1 - STOP_LOSS_PCT / 100), 2)} for s in picks]}
     if not force:
         for s in picks:
             state["pending_signals"].append({"date": today, "code": s["code"],
@@ -774,6 +864,7 @@ def run_monitor(state, force=False):
 
     alerts, peak, sim_state = {}, {}, {}
     last_cmd = time.time()
+    last_push = 0
     t_exit = now.replace(hour=TIME_EXIT[0], minute=TIME_EXIT[1], second=0, microsecond=0)
 
     while True:
@@ -839,6 +930,15 @@ def run_monitor(state, force=False):
         sims_done = all(sim_state.get(s["code"], {}).get("result") for s in sims)
         if now >= end or (not holdings and sims_done):
             break
+
+        if time.time() - last_push > 600:           # 每 10 分鐘更新一次看盤畫面
+            try:
+                write_dashboard(state, quotes=dict(quotes, t00=get_quotes(["t00"]).get("t00")))
+                save_state(state)
+                git_push()
+            except Exception as e:
+                print("看盤資料更新失敗：", e)
+            last_push = time.time()
 
         if time.time() - last_cmd > 300:            # 每 5 分鐘讀一次你的 Telegram 指令
             process_commands(state)
@@ -965,6 +1065,10 @@ def main():
         traceback.print_exc()
         tg_send(f"⚠️ 程式發生錯誤：{e}\n（到 GitHub 的 Actions 頁面可以看詳細紀錄）")
     finally:
+        try:
+            write_dashboard(state)
+        except Exception as e:
+            print("看盤資料寫入失敗：", e)
         save_state(state)
 
 
