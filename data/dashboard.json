@@ -1,0 +1,20 @@
+{
+ "updated_at": "2026-11-29 20:52",
+ "market": {
+  "price": 39308.08,
+  "prev": 39151.81,
+  "pct": 0.4,
+  "time": "13:33:00"
+ },
+ "holdings": [],
+ "picks": {},
+ "config": {
+  "budget": 5000,
+  "tp": 2.5,
+  "sl": 1.5,
+  "ready_n": 20,
+  "ready_win": 50.0,
+  "ready_avg": 0.0
+ },
+ "readiness": ""
+}
