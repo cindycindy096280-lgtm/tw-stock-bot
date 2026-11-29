@@ -1,0 +1,55 @@
+name: 台股零股隔日沖機器人
+
+on:
+  schedule:
+    - cron: '47 0 * * 1-5'   # 台灣 08:47 早盤監控
+    - cron: '48 3 * * 1-5'   # 台灣 11:48 午休提醒
+    - cron: '22 4 * * 1-5'   # 台灣 12:22 收盤前選股
+    - cron: '41 4 * * 1-5'   # 台灣 12:41 選股備援
+    - cron: '52 5 * * 1-5'   # 台灣 13:52 同步買進紀錄
+    - cron: '33 12 * * *'    # 台灣 20:33 每天同步
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '執行模式'
+        required: true
+        default: 'test'
+        type: choice
+        options: [test, scan, status, noon, monitor, sync, auto]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tw-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 190
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: 執行機器人
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bot.py "${{ github.event.inputs.mode || 'auto' }}"
+      - name: 儲存紀錄
+        if: always()
+        run: |
+          mkdir -p data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "沒有新紀錄"
+          else
+            git commit -m "更新紀錄 $(TZ=Asia/Taipei date '+%F %R')"
+            git pull --rebase
+            git push
+          fi
