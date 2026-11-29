@@ -113,6 +113,13 @@
     </div>
   </section>
 
+  <!-- 歷史選股 -->
+  <section>
+    <div class="title"><span>歷史選股</span><span class="muted" id="hist-count"></span></div>
+    <div id="history"></div>
+    <div style="text-align:center;margin-top:8px"><button class="btn" id="hist-more" onclick="S.histAll=!S.histAll;renderHistory()" style="display:none"></button></div>
+  </section>
+
   <!-- 最近紀錄 -->
   <section>
     <div class="title"><span>最近紀錄</span></div>
@@ -126,7 +133,7 @@
 </main>
 
 <script>
-const S = { data:null, sims:[], trades:[], tab:'sim' };
+const S = { data:null, sims:[], trades:[], picks:[], tab:'sim', histAll:false };
 
 // ── 小工具 ──
 const $ = id => document.getElementById(id);
@@ -175,8 +182,10 @@ function summary(pcts){
 async function load(){
   $('err').innerHTML = '';
   try{
-    const [d, sc, tc] = await Promise.all([
-      get('data/dashboard.json','json'), get('data/signals.csv'), get('data/trades.csv')]);
+    const [d, sc, tc, pc] = await Promise.all([
+      get('data/dashboard.json','json'), get('data/signals.csv'), get('data/trades.csv'),
+      get('data/picks_history.csv')]);
+    S.picks = pc ? parseCSV(pc) : [];
     S.data = d || {};
     S.sims = sc ? parseCSV(sc).filter(r => r['模擬淨報酬%'] !== '') : [];
     S.trades = tc ? parseCSV(tc) : [];
@@ -272,6 +281,7 @@ function render(){
   }
 
   renderPerf();
+  renderHistory();
 
   // 最近紀錄（模擬 + 真實混合，新的在上）
   const recs = [
@@ -283,6 +293,47 @@ function render(){
         <div class="muted">${r.d} · ${r.how}</div></div>
       <div class="num ${cls(r.p)}" style="font-weight:700">${sign(r.p)}%</div></div>`).join('')
     : '<div class="empty">還沒有紀錄</div>';
+}
+
+function renderHistory(){
+  // 依日期分組；從 signals.csv 找出隔日結果
+  const result = {};
+  S.sims.forEach(r => result[r['訊號日期']+'_'+r['代號']] = r);
+  const days = {};
+  S.picks.forEach(r => (days[r['日期']] = days[r['日期']] || []).push(r));
+  const dates = Object.keys(days).sort().reverse();
+  $('hist-count').textContent = dates.length ? `共 ${dates.length} 個交易日` : '';
+  if(!dates.length){
+    $('history').innerHTML = '<div class="card empty">還沒有歷史選股<br><span style="font-size:12px">每個交易日選股後會自動加進來</span></div>';
+    $('hist-more').style.display = 'none';
+    return;
+  }
+  const show = S.histAll ? dates : dates.slice(0, 7);
+  $('history').innerHTML = `<div class="card list">${show.map(dt => {
+    const rows = days[dt].filter(r => r['代號']);
+    const wd = '日一二三四五六'[new Date(dt+'T00:00:00+08:00').getDay()];
+    if(!rows.length){
+      return `<div class="item"><div><b>${dt.slice(5)}（${wd}）</b></div>
+        <div class="muted">🙅 ${days[dt][0]['備註'] || '空手觀望'}</div></div>`;
+    }
+    return `<div style="padding:10px 2px;border-bottom:1px solid var(--line)">
+      <div style="margin-bottom:6px"><b>${dt.slice(5)}（${wd}）</b> <span class="muted">${rows[0]['時間']} · ${rows.length} 檔</span></div>
+      ${rows.map(r => {
+        const res = result[dt+'_'+r['代號']];
+        const p = res ? parseFloat(res['模擬淨報酬%']) : NaN;
+        const right = res
+          ? (isNaN(p) ? `<span class="muted">${res['出場方式']}</span>`
+                      : `<div class="num ${cls(p)}" style="font-weight:700">${sign(p)}%</div><div class="muted" style="font-size:12px">${res['出場方式']}</div>`)
+          : '<span class="tag">等待隔日結果</span>';
+        return `<div class="row" style="padding:5px 0">
+          <div><a class="stock" href="${yahoo(r['代號'])}" target="_blank"><b>${r['名稱']}</b> <span class="muted">${r['代號']}</span></a>
+            <div class="muted" style="font-size:12px">推薦價 ${fmt(parseFloat(r['推薦價']))}（<span class="up">${sign(parseFloat(r['漲幅%']))}%</span>）· 量能 ${r['量能倍數']} 倍</div></div>
+          <div style="text-align:right">${right}</div></div>`;
+      }).join('')}</div>`;
+  }).join('')}</div>`;
+  const more = $('hist-more');
+  more.style.display = dates.length > 7 ? 'inline-block' : 'none';
+  more.textContent = S.histAll ? '收起' : `顯示全部 ${dates.length} 天`;
 }
 
 function setTab(t){

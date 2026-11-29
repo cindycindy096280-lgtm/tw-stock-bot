@@ -77,6 +77,7 @@ STATE_FILE = os.path.join(DATA_DIR, "state.json")
 SIGNALS_CSV = os.path.join(DATA_DIR, "signals.csv")   # 每個選股訊號的「模擬」隔日成績
 TRADES_CSV = os.path.join(DATA_DIR, "trades.csv")     # 你「真實」買賣的成績
 DASHBOARD_JSON = os.path.join(DATA_DIR, "dashboard.json")  # 給看盤畫面讀的最新狀況
+PICKS_CSV = os.path.join(DATA_DIR, "picks_history.csv")    # 每天的選股紀錄（歷史選股）
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
@@ -89,6 +90,7 @@ HEADERS = {
 
 SIGNAL_HEADER = ["訊號日期", "代號", "名稱", "訊號價", "隔日開盤", "早盤最高", "早盤最低",
                  "出場方式", "出場價", "模擬淨報酬%", "是否獲利"]
+PICK_HEADER = ["日期", "時間", "代號", "名稱", "推薦價", "漲幅%", "量能倍數", "備註"]
 TRADE_HEADER = ["買進日", "賣出日", "代號", "名稱", "股數", "成本價", "賣出價",
                 "淨損益(元)", "淨報酬%"]
 
@@ -707,6 +709,9 @@ def run_scan(state, force=False):
         state["last_scan_date"] = today
         state["last_picks"] = {"date": today, "time": now.strftime("%H:%M"), "items": [],
                                "note": "大盤偏弱，今日空手觀望"}
+        if not force:
+            append_csv(PICKS_CSV, PICK_HEADER, [today, now.strftime("%H:%M"), "", "", "", "", "",
+                                                "大盤偏弱，空手觀望"])
         return
 
     # ② 建立掃描名單：前一天成交金額最大、流動性足夠的普通股
@@ -780,6 +785,9 @@ def run_scan(state, force=False):
         state["last_scan_date"] = today
         state["last_picks"] = {"date": today, "time": now.strftime("%H:%M"), "items": [],
                                "note": "今日無符合高勝率標的，空手觀望", "funnel": funnel}
+        if not force:
+            append_csv(PICKS_CSV, PICK_HEADER, [today, now.strftime("%H:%M"), "", "", "", "", "",
+                                                "無符合標的，空手觀望"])
         return
 
     nums = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"]
@@ -819,6 +827,10 @@ def run_scan(state, force=False):
                    "tp": round(s["price"] * (1 + TAKE_PROFIT_PCT / 100), 2),
                    "sl": round(s["price"] * (1 - STOP_LOSS_PCT / 100), 2)} for s in picks]}
     if not force:
+        for s in picks:
+            append_csv(PICKS_CSV, PICK_HEADER, [today, now.strftime("%H:%M"), s["code"], s["name"],
+                                                round(s["price"], 2), round(s["pct"], 2),
+                                                round(s["vol_ratio"], 1), ""])
         for s in picks:
             state["pending_signals"].append({"date": today, "code": s["code"],
                                              "name": s["name"], "price": round(s["price"], 2)})
@@ -1018,6 +1030,105 @@ def run_noon(state, force=False):
     state["last_noon_date"] = today
 
 
+
+# ════════════════════════════════════════════════
+# 十之二、演習模式：用假資料示範一整天會收到的通知（不會動到真實紀錄）
+# ════════════════════════════════════════════════
+def run_demo():
+    import tempfile
+    g = globals()
+    saved = {k: g[k] for k in ("DATA_DIR", "STATE_FILE", "SIGNALS_CSV", "TRADES_CSV",
+                               "DASHBOARD_JSON", "tw_now", "get_quotes", "get_history", "tg_send")}
+    real_send = saved["tg_send"]
+    tmp = tempfile.mkdtemp()
+    g["DATA_DIR"] = tmp
+    g["STATE_FILE"] = os.path.join(tmp, "state.json")
+    g["SIGNALS_CSV"] = os.path.join(tmp, "signals.csv")
+    g["TRADES_CSV"] = os.path.join(tmp, "trades.csv")
+    g["DASHBOARD_JSON"] = os.path.join(tmp, "dashboard.json")
+
+    clock = [datetime(2026, 12, 1, 12, 35, tzinfo=TZ)]
+    g["tw_now"] = lambda: clock[0]
+    real_sleep = time.sleep
+    names = {"9901": "範例甲", "9902": "範例乙", "9903": "範例丙"}
+    bases = {"9901": 100.0, "9902": 50.0, "9903": 80.0}
+    phase = {"day": 0}
+
+    def fake_hist(n=5):
+        out = []
+        for k in range(5):
+            st = {c: {"name": names[c], "close": bases[c] * (1 - 0.004 * k),
+                      "vol": 3_000_000, "amt": bases[c] * 3e6} for c in names}
+            out.append({"date": "", "stocks": st, "taiex": 27000 - 40 * k})
+        return out
+
+    def fake_quotes(codes):
+        d = clock[0].strftime("%Y%m%d")
+        r = {}
+        mins = clock[0].hour * 60 + clock[0].minute - 545
+        for c in codes:
+            if c == "t00":
+                r[c] = {"code": c, "name": "加權", "price": 27180, "open": 27050, "high": 27200,
+                        "low": 27020, "prev": 27050, "vol_lots": 0, "date": d, "time": ""}
+                continue
+            b = bases.get(c, 100.0)
+            if phase["day"] == 0:
+                p = b * 1.038
+                r[c] = {"code": c, "name": names.get(c, c), "price": p, "open": b * 1.01,
+                        "high": p * 1.002, "low": b * 1.005, "prev": b, "vol_lots": 4200,
+                        "date": d, "time": ""}
+            else:
+                e = b * 1.038
+                if c == "9901":   # 上漲達標 → 停利
+                    p = e * (1 + 0.0009 * mins)
+                elif c == "9902":  # 下跌 → 停損
+                    p = e * (1 - 0.0006 * mins)
+                else:              # 衝高回落
+                    p = e * (1 + 0.0008 * min(mins, 25) - 0.0009 * max(0, mins - 25))
+                r[c] = {"code": c, "name": names.get(c, c), "price": p, "open": e,
+                        "high": max(e, p), "low": min(e, p), "prev": e, "vol_lots": 3000,
+                        "date": d, "time": ""}
+        return r
+
+    def demo_send(text):
+        real_send("🧪【演習・假資料】\n" + text)
+        real_sleep(1.5)
+
+    def fast_sleep(sec):
+        clock[0] += timedelta(seconds=max(sec, 1))
+
+    g["get_history"] = fake_hist
+    g["get_quotes"] = fake_quotes
+    g["tg_send"] = demo_send
+    time.sleep = fast_sleep
+    try:
+        real_send("🎬 演習開始！以下用「假股票、假價格」示範一個完整交易日會收到的通知，"
+                  "不會影響你的真實紀錄。")
+        real_sleep(1.5)
+        st = json.loads(json.dumps(DEFAULT_STATE))
+        clock[0] = datetime(2026, 12, 1, 11, 50, tzinfo=TZ)
+        run_noon(st, force=True)
+        clock[0] = datetime(2026, 12, 1, 12, 35, tzinfo=TZ)
+        run_scan(st)
+        demo_send("（為了示範各種賣出通知，假設你三檔都買了一點，並傳了：\n"
+                  "買 9901 103.8 16\n買 9902 51.9 32\n買 9903 83.04 20）")
+        handle_command(st, "買 9901 103.8 16", "2026-12-01")
+        handle_command(st, "買 9902 51.9 32", "2026-12-01")
+        handle_command(st, "買 9903 83.04 20", "2026-12-01")
+        phase["day"] = 1
+        clock[0] = datetime(2026, 12, 2, 8, 50, tzinfo=TZ)
+        run_monitor(st)
+        demo_send("（假設你收到通知後都賣掉了，並傳了：\n賣 9901 106.5\n賣 9902 51.1\n賣 9903 83.8）")
+        handle_command(st, "賣 9901 106.5", "2026-12-02")
+        handle_command(st, "賣 9902 51.1", "2026-12-02")
+        handle_command(st, "賣 9903 83.8", "2026-12-02")
+        real_send("🎬 演習結束！真正的通知從下一個交易日開始，不會有「演習」字樣。\n"
+                  "實際上不一定每天都有選股，也不一定每檔都會觸發停利或停損。")
+    finally:
+        time.sleep = real_sleep
+        for k, v in saved.items():
+            g[k] = v
+
 # ════════════════════════════════════════════════
 # 十一、主程式：依照現在時間決定要做什麼
 # ════════════════════════════════════════════════
@@ -1059,6 +1170,8 @@ def main():
             run_status(state)
         elif mode == "sync":
             pass
+        elif mode == "demo":
+            run_demo()
         else:
             auto_dispatch(state)
     except Exception as e:
