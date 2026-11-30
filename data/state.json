@@ -2,8 +2,15 @@
   "tg_offset": 474955640,
   "holdings": {},
   "pending_signals": [],
-  "last_scan_date": "2026-11-29",
-  "last_noon_date": "",
+  "last_scan_date": "2026-11-30",
+  "last_noon_date": "2026-11-30",
   "last_monitor_date": "",
-  "readiness": ""
+  "readiness": "",
+  "last_picks": {
+    "date": "2026-11-30",
+    "time": "12:36",
+    "items": [],
+    "note": "今日無符合高勝率標的，空手觀望",
+    "funnel": "篩選過程：掃描 200 檔 → 漲幅符合 52 → 站上均線 51 → 上影線短 20 → 量能放大 0"
+  }
 }
