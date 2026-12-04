@@ -2,15 +2,14 @@
   "tg_offset": 474955640,
   "holdings": {},
   "pending_signals": [],
-  "last_scan_date": "2026-11-30",
-  "last_noon_date": "2026-12-03",
+  "last_scan_date": "2026-12-04",
+  "last_noon_date": "2026-12-04",
   "last_monitor_date": "2026-12-04",
   "readiness": "",
   "last_picks": {
-    "date": "2026-11-30",
-    "time": "12:36",
+    "date": "2026-12-04",
+    "time": "12:49",
     "items": [],
-    "note": "今日無符合高勝率標的，空手觀望",
-    "funnel": "篩選過程：掃描 200 檔 → 漲幅符合 52 → 站上均線 51 → 上影線短 20 → 量能放大 0"
+    "note": "大盤偏弱，今日空手觀望"
   }
 }
